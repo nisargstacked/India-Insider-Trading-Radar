@@ -1,11 +1,11 @@
 from datetime import datetime, timezone
-from typing import Optional
+from typing import Optional, List, Tuple, Dict
 
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
-from insider_radar.importers.common import company_key as normalized_company_key
-from insider_radar.models import Company, CompanyAlias, Disclosure
+from insider_radar.importers.common import company_key as normalized_company_key, key as normalize_key
+from insider_radar.models import Company, CompanyAlias, CompanyMatchCandidate, Disclosure
 
 
 def resolve_company_key(
@@ -83,7 +83,7 @@ def link_company_alias(
     source_code: str,
     target_company_key: str,
     display_name: Optional[str] = None,
-) -> None:
+) -> List[str]:
     """Manually map an exchange listing to a canonical company and update its disclosures."""
     if source not in {"NSE", "BSE"}:
         raise ValueError("source must be NSE or BSE")
@@ -141,6 +141,145 @@ def link_company_alias(
         .where(*filters)
         .values(company_key=target_company_key)
     )
+    return sorted({key for key in (old_key, target_company_key) if key})
+
+
+def _match_name(value: str) -> str:
+    suffixes = {"limited", "ltd", "private", "pvt", "company", "co", "corporation", "corp"}
+    return " ".join(part for part in normalize_key(value).split() if part not in suffixes)
+
+
+def refresh_company_match_candidates(
+    touched_aliases: List[Tuple[str, str]],
+    session_factory,
+) -> int:
+    touched = set(touched_aliases)
+    if not touched:
+        return 0
+    session = session_factory()
+    added = 0
+    try:
+        with session.begin():
+            aliases = session.scalars(select(CompanyAlias)).all()
+            by_name = {}
+            by_code = {(alias.source, alias.source_code): alias for alias in aliases}
+            for alias in aliases:
+                normalized = _match_name(alias.observed_name or "")
+                if normalized:
+                    by_name.setdefault((alias.source, normalized), []).append(alias)
+
+            pending_keys = set()
+            now = datetime.now(timezone.utc).isoformat(timespec="seconds")
+            for source, code in touched:
+                alias = by_code.get((source, code))
+                if alias is None:
+                    continue
+                normalized = _match_name(alias.observed_name or "")
+                if not normalized:
+                    continue
+                other_source = "BSE" if source == "NSE" else "NSE"
+                for other in by_name.get((other_source, normalized), []):
+                    if alias.company_key == other.company_key:
+                        continue
+                    left, right = (alias, other) if source == "BSE" else (other, alias)
+                    pair_key = "{}:{}|{}:{}".format(
+                        left.source, left.source_code, right.source, right.source_code
+                    )
+                    if pair_key in pending_keys or session.get(CompanyMatchCandidate, pair_key):
+                        continue
+                    pending_keys.add(pair_key)
+                    session.add(CompanyMatchCandidate(
+                        pair_key=pair_key,
+                        left_source=left.source,
+                        left_code=left.source_code,
+                        left_name=left.observed_name or "",
+                        right_source=right.source,
+                        right_code=right.source_code,
+                        right_name=right.observed_name or "",
+                        normalized_name=normalized,
+                        status="pending",
+                        created_at=now,
+                    ))
+                    added += 1
+        return added
+    finally:
+        session.close()
+
+
+def get_company_match_candidates(
+    status: str = "pending",
+    limit: int = 100,
+    session_factory=None,
+) -> List[Dict[str, object]]:
+    if session_factory is None:
+        from insider_radar.db import SessionLocal
+        session_factory = SessionLocal
+    session = session_factory()
+    try:
+        rows = session.scalars(
+            select(CompanyMatchCandidate)
+            .where(CompanyMatchCandidate.status == status)
+            .order_by(CompanyMatchCandidate.created_at, CompanyMatchCandidate.pair_key)
+            .limit(min(max(int(limit), 1), 500))
+        ).all()
+        return [
+            {
+                "pair_key": row.pair_key,
+                "left_source": row.left_source,
+                "left_code": row.left_code,
+                "left_name": row.left_name,
+                "right_source": row.right_source,
+                "right_code": row.right_code,
+                "right_name": row.right_name,
+                "normalized_name": row.normalized_name,
+                "status": row.status,
+                "created_at": row.created_at,
+            }
+            for row in rows
+        ]
+    finally:
+        session.close()
+
+
+def review_company_match_candidate(
+    pair_key: str,
+    approve: bool,
+    session_factory=None,
+) -> str:
+    if session_factory is None:
+        from insider_radar.db import SessionLocal
+        session_factory = SessionLocal
+    affected = []
+    session = session_factory()
+    try:
+        with session.begin():
+            candidate = session.get(CompanyMatchCandidate, pair_key)
+            if candidate is None:
+                raise ValueError("Company match candidate was not found.")
+            if candidate.status != "pending":
+                return candidate.status
+            if approve:
+                left = session.get(CompanyAlias, (candidate.left_source, candidate.left_code))
+                if left is None:
+                    raise ValueError("The source listing no longer exists.")
+                affected = link_company_alias(
+                    session,
+                    candidate.right_source,
+                    candidate.right_code,
+                    left.company_key,
+                    candidate.left_name,
+                )
+                candidate.status = "approved"
+            else:
+                candidate.status = "rejected"
+            candidate.reviewed_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
+            status = candidate.status
+    finally:
+        session.close()
+    if affected:
+        from insider_radar.services.clusters import refresh_company_clusters
+        refresh_company_clusters(affected, session_factory)
+    return status
 
 
 

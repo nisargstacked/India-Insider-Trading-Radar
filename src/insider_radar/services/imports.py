@@ -13,7 +13,11 @@ from insider_radar.importers.bse_csv import parse_row as parse_bse_row
 from insider_radar.importers.common import open_csv
 from insider_radar.importers.nse_csv import parse_row as parse_nse_row
 from insider_radar.models import Disclosure, DisclosureOccurrence, ImportRun
-from insider_radar.services.company_identity import resolve_company_key
+from insider_radar.services.company_identity import (
+    refresh_company_match_candidates,
+    resolve_company_key,
+)
+from insider_radar.services.clusters import refresh_company_clusters
 
 
 DATA_DIR = ROOT / "data"
@@ -36,6 +40,8 @@ def import_csv(
     parser = PARSERS[source]
     imported_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
     total = added = duplicates = incomplete = missing_mode = 0
+    touched_aliases = set()
+    touched_company_keys = set()
     session = session_factory()
     try:
         with session.begin():
@@ -77,6 +83,9 @@ def import_csv(
                         session, source, record["source_code"], record["company_name"]
                     )
                 record["company_key"] = identity_cache[identity_token]
+                if record["source_code"]:
+                    touched_aliases.add((source, record["source_code"]))
+                touched_company_keys.add(record["company_key"])
                 if not record["mode_key"] or record["mode_key"] in {"-", "na", "n a"}:
                     missing_mode += 1
                 if not record["company_name"] or not record["person_name"] or not record["trade_date"] or not record["quantity"]:
@@ -97,6 +106,8 @@ def import_csv(
             run.incomplete_rows = incomplete
             run.missing_mode_rows = missing_mode
 
+        refresh_company_match_candidates(sorted(touched_aliases), session_factory)
+        refresh_company_clusters(sorted(touched_company_keys), session_factory)
         return {
             "filename": filename,
             "source": source,

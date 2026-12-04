@@ -82,3 +82,57 @@ class Disclosure(Base):
     source_row: Mapped[int] = mapped_column(Integer, nullable=False)
     xbrl_link: Mapped[Optional[str]] = mapped_column(Text)
     raw_json: Mapped[str] = mapped_column(Text, nullable=False)
+
+
+
+class ClusterSnapshot(Base):
+    __tablename__ = "cluster_snapshots"
+
+    company_key: Mapped[str] = mapped_column(String(255), primary_key=True)
+    alerts_json: Mapped[str] = mapped_column(Text, nullable=False)
+    alert_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    latest_disclosure_date: Mapped[Optional[str]] = mapped_column(String(10), index=True)
+    updated_at: Mapped[str] = mapped_column(String(40), nullable=False)
+
+
+class CompanyMatchCandidate(Base):
+    __tablename__ = "company_match_candidates"
+
+    pair_key: Mapped[str] = mapped_column(String(100), primary_key=True)
+    left_source: Mapped[str] = mapped_column(String(3), nullable=False)
+    left_code: Mapped[str] = mapped_column(String(32), nullable=False)
+    left_name: Mapped[str] = mapped_column(String(255), nullable=False)
+    right_source: Mapped[str] = mapped_column(String(3), nullable=False)
+    right_code: Mapped[str] = mapped_column(String(32), nullable=False)
+    right_name: Mapped[str] = mapped_column(String(255), nullable=False)
+    normalized_name: Mapped[str] = mapped_column(String(255), nullable=False)
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="pending", index=True)
+    created_at: Mapped[str] = mapped_column(String(40), nullable=False)
+    reviewed_at: Mapped[Optional[str]] = mapped_column(String(40))
+
+
+class ContextEvent(Base):
+    __tablename__ = "context_events"
+
+    context_key: Mapped[str] = mapped_column(String(64), primary_key=True)
+    company_key: Mapped[str] = mapped_column(ForeignKey("companies.company_key"), nullable=False, index=True)
+    event_date: Mapped[date] = mapped_column(Date, nullable=False, index=True)
+    event_type: Mapped[str] = mapped_column(String(100), nullable=False)
+    summary: Mapped[str] = mapped_column(Text, nullable=False)
+    source_url: Mapped[Optional[str]] = mapped_column(Text)
+    filename: Mapped[str] = mapped_column(String(255), nullable=False)
+    source_row: Mapped[int] = mapped_column(Integer, nullable=False)
+    created_at: Mapped[str] = mapped_column(String(40), nullable=False)
+
+
+class MarketPrice(Base):
+    __tablename__ = "market_prices"
+
+    price_key: Mapped[str] = mapped_column(String(64), primary_key=True)
+    company_key: Mapped[str] = mapped_column(ForeignKey("companies.company_key"), nullable=False, index=True)
+    trade_date: Mapped[date] = mapped_column(Date, nullable=False, index=True)
+    close_price: Mapped[Decimal] = mapped_column(Numeric(20, 4), nullable=False)
+    nifty50_close: Mapped[Optional[Decimal]] = mapped_column(Numeric(20, 4))
+    filename: Mapped[str] = mapped_column(String(255), nullable=False)
+    source_row: Mapped[int] = mapped_column(Integer, nullable=False)
+    created_at: Mapped[str] = mapped_column(String(40), nullable=False)

@@ -93,3 +93,25 @@ def test_activity_outside_rolling_window_does_not_create_cluster():
         add_trade(session, "a" * 64, "BSE", "500001", "Two", date(2026, 8, 31))
         add_trade(session, "a" * 64, "BSE", "500001", "Three", date(2026, 8, 31))
     assert get_latest_clusters(sessions) == []
+
+
+def test_cached_snapshots_update_only_requested_company():
+    from insider_radar.models import ClusterSnapshot
+    from insider_radar.services.clusters import get_cached_clusters, refresh_company_clusters
+
+    sessions = make_sessions()
+    with sessions.begin() as session:
+        add_run(session, "a" * 64, "BSE", "bse.csv")
+        for index, person in enumerate(("One", "Two", "Three")):
+            add_trade(session, "a" * 64, "BSE", "500001", person, date(2026, 8, 1) + timedelta(days=index))
+    refresh_company_clusters(["alpha industries"], sessions)
+    cached = get_cached_clusters(sessions)
+    assert len(cached) == 1
+    with sessions() as session:
+        snapshot = session.get(ClusterSnapshot, "alpha industries")
+        assert snapshot.alert_count == 1
+        original_timestamp = snapshot.updated_at
+    refresh_company_clusters(["unrelated"], sessions)
+    with sessions() as session:
+        snapshot = session.get(ClusterSnapshot, "alpha industries")
+        assert snapshot.updated_at == original_timestamp

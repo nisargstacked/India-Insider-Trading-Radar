@@ -5,10 +5,19 @@ from urllib.parse import urlparse
 import streamlit as st
 
 from insider_radar.db import SessionLocal
-from insider_radar.services.clusters import get_latest_clusters
+from insider_radar.services.baselines import get_activity_baselines, score_alert
+from insider_radar.services.context import (
+    get_context_for_alert,
+    get_market_performance,
+    import_context_csv,
+    import_market_prices_csv,
+)
+from insider_radar.services.clusters import get_cached_clusters, refresh_company_clusters
 from insider_radar.services.company_identity import (
     get_company_identity,
+    get_company_match_candidates,
     link_company_alias,
+    review_company_match_candidate,
 )
 from insider_radar.services.imports import (
     get_coverage,
@@ -29,6 +38,18 @@ def _is_exchange_url(value):
         for domain in ("nseindia.com", "bseindia.com")
     )
 EXISTING_DATA = ROOT / "datasetnsebse"
+
+
+
+@st.cache_data(ttl=60)
+def _get_scored_alerts():
+    alerts = get_cached_clusters()
+    baselines = get_activity_baselines(alerts)
+    for alert in alerts:
+        baseline = baselines.get(alert["company_key"], {})
+        alert["baseline"] = baseline
+        alert["priority"] = score_alert(alert, baseline)
+    return alerts
 
 
 def _show_import_results(results):
@@ -53,7 +74,7 @@ def _show_import_results(results):
 
 
 def _show_import_page():
-    st.subheader("Import disclosures")
+    st.subheader("Import disclosures and context")
     st.caption(
         "Manual imports only. The original CSV is archived, and every stored row "
         "keeps its source filename and row number."
@@ -73,6 +94,7 @@ def _show_import_page():
                     results.append({"filename": path.name, "status": "error", "message": str(exc)})
                 progress.progress(index / len(existing_files))
             _show_import_results(results)
+            st.cache_data.clear()
 
     uploads = st.file_uploader(
         "Or select NSE/BSE CSV exports",
@@ -87,6 +109,31 @@ def _show_import_page():
             except Exception as exc:
                 results.append({"filename": upload.name, "status": "error", "message": str(exc)})
         _show_import_results(results)
+        st.cache_data.clear()
+
+    st.markdown("#### Import company event context")
+    st.caption("Optional, manually curated context. CSV columns: exchange, company_code, event_date (YYYY-MM-DD), event_type, summary, and optional source_url. Codes must already exist in imported disclosures.")
+    context_upload = st.file_uploader("Select a context CSV", type=["csv"], key="context_csv")
+    if context_upload and st.button("Import context events"):
+        try:
+            result = import_context_csv(context_upload.name, context_upload.getvalue())
+            st.success("Added {} events; skipped {} duplicates; {} invalid rows.".format(result["added"], result["duplicates"], result["invalid"]))
+            for error in result["errors"]:
+                st.warning(error)
+        except (UnicodeDecodeError, ValueError) as exc:
+            st.error(str(exc))
+
+    st.markdown("#### Import daily market prices")
+    st.caption("Optional CSV columns: exchange, company_code, trade_date (YYYY-MM-DD), close, and optional nifty50_close. Use permitted data you obtained yourself; prices are shown as context, not as evidence of insider activity.")
+    price_upload = st.file_uploader("Select daily price CSV", type=["csv"], key="price_csv")
+    if price_upload and st.button("Import daily prices"):
+        try:
+            result = import_market_prices_csv(price_upload.name, price_upload.getvalue())
+            st.success("Added {} price rows; skipped {} duplicates; {} invalid rows.".format(result["added"], result["duplicates"], result["invalid"]))
+            for error in result["errors"]:
+                st.warning(error)
+        except (UnicodeDecodeError, ValueError) as exc:
+            st.error(str(exc))
 
     history = get_import_history()
     if history:
@@ -268,15 +315,52 @@ def _show_company_identity_page():
             st.info("This listing already uses that canonical company.")
         else:
             with SessionLocal.begin() as session:
-                link_company_alias(
+                affected = link_company_alias(
                     session,
                     alias["source"],
                     alias["source_code"],
                     selected_company,
                     alias["company_name"],
                 )
+            refresh_company_clusters(affected)
             st.success("Listing linked. Existing disclosure rows now use the selected company.")
+            st.cache_data.clear()
             st.rerun()
+
+
+
+def _show_match_review_page():
+    st.subheader("Company match review")
+    st.caption(
+        "Suggestions match normalized company names across NSE and BSE. They are uncertain "
+        "candidates, not confirmed identities; review reliable listing or ISIN evidence before approving."
+    )
+    candidates = get_company_match_candidates(limit=100)
+    if not candidates:
+        st.info("No pending cross-exchange name matches.")
+        return
+    st.caption("Showing up to 100 pending candidates. Confirm or reject each suggestion.")
+    for candidate in candidates:
+        with st.container():
+            st.markdown(
+                "**{} {}** — {}  \n**{} {}** — {}".format(
+                    candidate["left_source"],
+                    candidate["left_code"],
+                    candidate["left_name"],
+                    candidate["right_source"],
+                    candidate["right_code"],
+                    candidate["right_name"],
+                )
+            )
+            st.caption("Shared normalized name: {}".format(candidate["normalized_name"]))
+            approve_col, reject_col = st.columns(2)
+            if approve_col.button("Confirm same company", key="approve_" + candidate["pair_key"]):
+                review_company_match_candidate(candidate["pair_key"], True)
+                st.cache_data.clear()
+                st.rerun()
+            if reject_col.button("Reject suggestion", key="reject_" + candidate["pair_key"]):
+                review_company_match_candidate(candidate["pair_key"], False)
+                st.rerun()
 
 
 def _show_alert_page():
@@ -287,7 +371,7 @@ def _show_alert_page():
         "within one rolling 30-calendar-day window. Market sales reduce net shares. "
         "Other or unknown modes do not count. Alerts are review leads, not proof of wrongdoing."
     )
-    alerts = get_latest_clusters()
+    alerts = _get_scored_alerts()
     if not alerts:
         st.info("No qualifying clusters found in the imported records.")
         return
@@ -316,13 +400,25 @@ def _show_alert_page():
                     codes, alert["window_start"], alert["window_end"]
                 )
             )
-            first, second, third, fourth = st.columns(4)
-            first.metric("Distinct people", alert["distinct_people"])
-            second.metric("Purchase rows", alert["purchase_rows"])
-            third.metric("Net shares", "{:,}".format(alert["net_shares"]))
+            first, second, third, fourth, fifth = st.columns(5)
+            first.metric("Review priority", "{}/100".format(alert["priority"]["score"]))
+            second.metric("Distinct people", alert["distinct_people"])
+            third.metric("Purchase rows", alert["purchase_rows"])
+            fourth.metric("Net shares", "{:,}".format(alert["net_shares"]))
             amount = alert["purchase_value"]
-            fourth.metric("Reported purchase value", "₹{}".format(amount) if amount else "Incomplete")
+            fifth.metric("Reported purchase value", "₹{}".format(amount) if amount else "Incomplete")
             st.caption("Why flagged: {}".format(alert["rule"]))
+            baseline = alert["baseline"]
+            st.caption(
+                "Prior-year observed peak: {} net-positive buyers · {} days of company history available.".format(
+                    baseline.get("prior_365d_peak_buyers", "unknown"),
+                    baseline.get("available_history_days", 0),
+                )
+            )
+            with st.expander("How review priority was calculated"):
+                for explanation in alert["priority"]["explanations"]:
+                    st.write("• " + explanation)
+                st.caption(alert["priority"]["disclaimer"])
             st.write(
                 "Latest purchase disclosure: {}{}".format(
                     alert["latest_disclosure_date"] or "unknown date",
@@ -330,6 +426,29 @@ def _show_alert_page():
                     if alert["latest_disclosure_time"] else "",
                 )
             )
+            market = get_market_performance(
+                alert["company_key"], alert["window_start"], alert["window_end"]
+            )
+            if market:
+                market_text = "Price return {} to {}: {:.1f}%".format(
+                    market["from_date"], market["to_date"], market["stock_return_pct"]
+                )
+                if market["nifty50_return_pct"] is not None:
+                    market_text += " · NIFTY 50 {:.1f}% · relative {:.1f} percentage points".format(
+                        market["nifty50_return_pct"], market["relative_return_pct"]
+                    )
+                st.caption("Market context (manual data): " + market_text)
+            else:
+                st.caption("Market context: no two daily price points were imported within this alert window.")
+            context = get_context_for_alert(
+                alert["company_key"], alert["window_start"], alert["window_end"]
+            )
+            with st.expander("Company context during this trade window ({})".format(len(context))):
+                if not context:
+                    st.caption("No manually imported context events overlap this window.")
+                for item in context:
+                    st.write("**{} · {}** — {}".format(item["event_date"], item["event_type"], item["summary"]))
+                    st.caption("Source: {} row {}{}".format(item["filename"], item["source_row"], " · " + item["source_url"] if item["source_url"] else ""))
             people = [
                 {
                     "Person": person["name"],
@@ -384,13 +503,15 @@ def main() -> None:
     else:
         st.info("No disclosures loaded yet. Import NSE/BSE CSV files to begin.")
 
-    page = st.sidebar.radio("Radar", ("Cluster alerts", "Disclosure feed", "Company identity", "Import"))
+    page = st.sidebar.radio("Radar", ("Cluster alerts", "Disclosure feed", "Company identity", "Match review", "Import"))
     if page == "Import":
         _show_import_page()
     elif page == "Disclosure feed":
         _show_disclosure_page()
     elif page == "Company identity":
         _show_company_identity_page()
+    elif page == "Match review":
+        _show_match_review_page()
     else:
         _show_alert_page()
 

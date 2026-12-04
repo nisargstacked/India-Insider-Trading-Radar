@@ -1,38 +1,46 @@
 # India Insider Radar
 
-Local tool for analyzing public NSE and BSE insider disclosures. Imports remain manual; alerts are review leads, not proof of wrongdoing or investment advice.
+Local tool for analyzing public NSE and BSE insider disclosures. Imports stay manual; alerts are review leads, not proof of wrongdoing or investment advice.
 
-## Current working prototype
+## Run locally
 
-The existing root-level `app.py` and `radar.py` still run the manual CSV importer and rolling 30-day cluster alert. Install with `python -m pip install -r requirements.txt`, then start with `streamlit run app.py`.
+```sh
+python -m pip install '.[dev]'
+cp .env.example .env   # optional, only if you want to change DATABASE_URL
+alembic upgrade head
+PYTHONPATH=src streamlit run src/insider_radar/ui.py
+```
 
-## New package
+The package uses `data/insider_radar_v2.sqlite3`, separate from the original prototype database. Raw disclosure CSV files are archived under `data/raw/`.
 
-The `src/insider_radar/` package includes environment configuration, SQLAlchemy models, Alembic migrations, importers, provenance, search, company identity, clusters, and a Streamlit UI. Its database defaults to `data/insider_radar_v2.sqlite3` so setup cannot collide with or alter the prototype database. Raw imports and source-row provenance are part of the schema.
+## Run with Docker Compose
 
-Set up the new package from this folder:
+```sh
+docker compose up --build
+```
 
-1. `python -m pip install '.[dev]'` (regular install works with the project’s current pip)
-2. Copy `.env.example` to `.env` if you want to change the database URL.
-3. Run `alembic upgrade head` to create the new schema.
+Open `http://localhost:8501`. Compose keeps SQLite and imported raw files in the local `data/` folder. This is a local single-user setup, not a production hosting configuration.
 
-Listings stay separate by exchange code unless an ISIN or explicit manual mapping links them; same-name matching alone does not merge companies. Start it from the project root with `PYTHONPATH=src .venv/bin/streamlit run src/insider_radar/ui.py`. The existing root-level prototype remains available.
+## What the app does
 
-## Deferred checks
+- Imports NSE/BSE disclosure CSVs manually and preserves source-file/row provenance.
+- Stores the normalized disclosure once while retaining duplicate source occurrences.
+- Keeps listings separate by exchange code unless linked using ISIN or a manual review. Exact-name matches create suggestions only; they are never auto-merged.
+- Refreshes cached cluster alerts only for companies touched by a disclosure import or identity change. The first upgrade backfills snapshots once.
+- Shows a transparent rolling 30-calendar-day rule: at least 3 distinct people with positive net market-purchase shares. Market sales reduce a person's net shares; unknown, off-market, pledge, gift, and ESOP activity do not count.
+- Compares activity with the prior 365 days where enough imported history exists. A rules-based 0–100 review priority combines participation, historical rarity, and source-field completeness. It is triage, not a probability of misconduct or investment advice.
+- Supports optional, manual company-event and daily-price CSV context imports. Daily price rows can include NIFTY 50 closes to show relative return during an alert window. Context does not affect the cluster rule or score.
 
-Completed: dependencies installed; Alembic migrations through revision 0003 applied; all 10 tests pass; and all four pages passed Streamlit smoke checks against the populated database. The full 11-file import yielded 242,569 source rows (NSE 108,239; BSE 134,330), 239,117 unique disclosures, and 3,452 exact duplicates retained as 242,569 source occurrences. The new app found 708 latest qualifying company clusters. The v2 SQLite database is about 640 MB, plus archived source CSVs.
+### Context CSV formats
 
-Coverage ends on 2026-05-02 for NSE and 2026-08-31 for BSE. These are historical clusters from manually imported data, not today's live trading activity. The old prototype database remains untouched.
+Company events require `exchange,company_code,event_date,event_type,summary`; `source_url` is optional. Dates use `YYYY-MM-DD`. Event rows need to refer to exchange codes already imported in disclosure data.
 
-Still pending: add Compose/deployment when a hosting setup is chosen; add unusual-activity baselines, market/event context, and scored alerts; and consider scheduled ingestion/notifications only after data rights are clear.
+Daily market prices require `exchange,company_code,trade_date,close`; `nifty50_close` is optional. Dates use `YYYY-MM-DD`, prices must be positive, and the listing code must already exist. Use price data you have permission to store and use. Price context is descriptive and is not part of the alert score.
 
-## Cluster rule
+## Current data coverage
 
-A company qualifies when at least three distinct disclosed people have net positive market-purchase shares within one rolling 30-calendar-day window. Market sales reduce each person's net shares. Pledges, ESOPs, gifts, off-market activity, and rows with unknown mode do not count.
+The existing v2 database contains 242,569 source rows (NSE 108,239; BSE 134,330), 239,117 unique disclosures, and 3,452 duplicate rows retained as source occurrences. Earlier cluster computation found 708 latest qualifying company clusters. Coverage ends 2026-05-02 for NSE and 2026-08-31 for BSE. These are historical leads based on imported data, not live activity. The original prototype database remains untouched.
 
-## Data limits
+## Not included
 
-- Imports are manual; no exchange downloads or notification delivery.
-- Coverage reflects dates present in imported files, not the filename.
-- BSE reported dates may lack intraday precision.
-- Cross-exchange duplicates are paired only after verified company identity links exist. The CSV exports lack ISINs, so matching listings need manual mapping; otherwise each exchange code remains separate.
+No polling, scheduled ingestion, alerts/notifications, or exchange downloads are enabled. Add those only after data rights are clear. The Compose file is for local use; public hosting needs authentication, secure storage/backups, and a deployment review.
