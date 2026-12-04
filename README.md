@@ -1,30 +1,30 @@
-# India Insider Radar MVP
+# India Insider Radar
 
-Local, manual-import prototype. It scans all imported NSE and BSE disclosure rows and shows the latest qualifying purchase cluster for each company.
+Local tool for analyzing public NSE and BSE insider disclosures. Imports remain manual; alerts are review leads, not proof of wrongdoing or investment advice.
 
-## Run it
+## Current working prototype
 
-From this folder:
+The existing root-level `app.py` and `radar.py` still run the manual CSV importer and rolling 30-day cluster alert. Install with `python -m pip install -r requirements.txt`, then start with `streamlit run app.py`.
 
-1. Create and activate a Python virtual environment.
-2. Install dependencies with: python -m pip install -r requirements.txt
-3. Start the app with: streamlit run app.py
-4. Open the local address Streamlit prints.
-5. Expand Import disclosures and click Import existing project CSVs, or upload new exchange CSVs.
+## New package (being built step by step)
 
-The database and archived source files stay under data/. They are excluded from Git.
+The new `src/insider_radar/` package starts with environment configuration, SQLAlchemy models, and an Alembic schema migration. Its database defaults to `data/insider_radar_v2.sqlite3` so setup cannot collide with or alter the prototype database. Raw imports and source-row provenance are part of the schema.
 
-## Alert rule
+Set up the new package from this folder:
 
-A company qualifies when at least three distinct disclosed people have net positive market-purchase shares within one rolling 30-calendar-day window. Market sales reduce that person's net shares. Pledges, ESOPs, gifts, off-market activity, and rows with unknown acquisition mode do not count.
+1. `python -m pip install -e .`
+2. Copy `.env.example` to `.env` if you want to change the database URL.
+3. Run `alembic upgrade head` to create the new schema.
 
-The feed shows the latest qualifying window per company. It scans all imported companies automatically; company and date search are not required.
+The new package is not wired to the UI yet. Next stages: NSE/BSE importers, import/provenance service, search feed, company identity, cluster service, then UI and focused tests.
+
+## Cluster rule in the prototype
+
+A company qualifies when at least three distinct disclosed people have net positive market-purchase shares within one rolling 30-calendar-day window. Market sales reduce each person's net shares. Pledges, ESOPs, gifts, off-market activity, and rows with unknown mode do not count.
 
 ## Data limits
 
-- Imports are manual. The app does not download exchange data or send email/push alerts.
-- The app reports dates present in uploaded files; filenames do not define coverage.
-- BSE provides a reported date without an intraday time. NSE timestamps are shown when present.
-- Cross-exchange duplicates are matched by normalized company, person, trade date, side, mode, and share count. This is a candidate match, not an ISIN-level guarantee.
-- Missing mode, company, person, date, or quantity can keep a row out of cluster detection. Import counts make these visible.
-- A cluster is a public-disclosure pattern for review. It does not prove illegal trading or predict returns.
+- Imports are manual; no exchange downloads or notification delivery.
+- Coverage reflects dates present in imported files, not the filename.
+- BSE reported dates may lack intraday precision.
+- Cross-exchange deduplication uses normalized names and trade fields because the CSVs do not provide an ISIN map.
