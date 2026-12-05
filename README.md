@@ -1,41 +1,38 @@
 # India Insider Radar
 
-Local tool for analyzing public NSE and BSE insider disclosures. Imports stay manual; alerts are review leads, not proof of wrongdoing or investment advice.
+Local tool for analyzing public NSE and BSE insider disclosures. Alerts are review leads, not proof of wrongdoing or investment advice.
 
 ## Run locally
 
 ```sh
 python -m pip install '.[dev]'
-cp .env.example .env   # optional, only if you want to change DATABASE_URL
+cp .env.example .env   # optional; configure only settings you need
 alembic upgrade head
 PYTHONPATH=src streamlit run src/insider_radar/ui.py
 ```
 
-The package uses `data/insider_radar_v2.sqlite3`, separate from the original prototype database. Raw disclosure CSV files are archived under `data/raw/`.
-
-## Run with Docker Compose
-
-```sh
-docker compose up --build
-```
-
-Open `http://localhost:8501`. Compose keeps SQLite and imported raw files in the local `data/` folder. This is a local single-user setup, not a production hosting configuration.
+The app uses `data/insider_radar_v2.sqlite3`, separate from the original prototype database. Raw disclosure imports are archived under `data/raw/`.
 
 ## What the app does
 
-- Imports NSE/BSE disclosure CSVs manually and preserves source-file/row provenance.
-- Stores the normalized disclosure once while retaining duplicate source occurrences.
-- Keeps listings separate by exchange code unless linked using ISIN or a manual review. Exact-name matches create suggestions only; they are never auto-merged.
-- Refreshes cached cluster alerts only for companies touched by a disclosure import or identity change. The first upgrade backfills snapshots once.
+- Imports NSE/BSE disclosure CSVs and preserves source-file/row provenance.
+- Offers a user-triggered DalalOS REST sync for recent BSE insider trades. Set `DALALOS_API_KEY` in the ignored local `.env` first. The connector checks for truncated responses and will not import a partial response.
+- Stores normalized disclosures once while retaining duplicate source occurrences; matching API records are checked against existing BSE rows.
+- Keeps listings separate by exchange code unless linked using ISIN or manual review. Exact-name matches create suggestions only; they are never auto-merged.
+- Refreshes cached cluster alerts only for companies touched by an import or identity change. The first migration backfills snapshots once.
 - Shows a transparent rolling 30-calendar-day rule: at least 3 distinct people with positive net market-purchase shares. Market sales reduce a person's net shares; unknown, off-market, pledge, gift, and ESOP activity do not count.
 - Compares activity with the prior 365 days where enough imported history exists. A rules-based 0–100 review priority combines participation, historical rarity, and source-field completeness. It is triage, not a probability of misconduct or investment advice.
-- Supports optional, manual company-event and daily-price CSV context imports. Daily price rows can include NIFTY 50 closes to show relative return during an alert window. Context does not affect the cluster rule or score.
+- Supports optional manual company-event and daily-price CSV context. Daily price rows can include NIFTY 50 closes to show relative return during an alert window. Context does not affect the cluster rule or score.
+
+### DalalOS coverage and limits
+
+DalalOS insider trades cover BSE-listed companies and up to 365 trade-date days per request. BSE-only context comes from that API; NSE-only listings remain outside this feed. REST access requires a plan that includes REST, and rate limits/quotas apply. This integration adds a **Fetch latest BSE disclosures** button; it does not run a background schedule. DalalOS terms permit private/internal research and local retention, but prohibit public redistribution without the required rights. Check the current [terms](https://dalalos.in/terms) before use.
 
 ### Context CSV formats
 
-Company events require `exchange,company_code,event_date,event_type,summary`; `source_url` is optional. Dates use `YYYY-MM-DD`. Event rows need to refer to exchange codes already imported in disclosure data.
+Company events require `exchange,company_code,event_date,event_type,summary`; `source_url` is optional. Dates use `YYYY-MM-DD`. Listing codes must already exist in imported disclosures.
 
-Daily market prices require `exchange,company_code,trade_date,close`; `nifty50_close` is optional. Dates use `YYYY-MM-DD`, prices must be positive, and the listing code must already exist. Use price data you have permission to store and use. Price context is descriptive and is not part of the alert score.
+Daily prices require `exchange,company_code,trade_date,close`; `nifty50_close` is optional. Dates use `YYYY-MM-DD`, prices must be positive, and the listing code must already exist. Use data you have permission to store and use. Price context is descriptive and is not part of the alert score.
 
 ## Current data coverage
 
@@ -43,4 +40,4 @@ The existing v2 database contains 242,569 source rows (NSE 108,239; BSE 134,330)
 
 ## Not included
 
-No polling, scheduled ingestion, alerts/notifications, or exchange downloads are enabled. Add those only after data rights are clear. The Compose file is for local use; public hosting needs authentication, secure storage/backups, and a deployment review.
+No scheduled ingestion, notifications, or exchange downloads are enabled. The DalalOS sync is local and user-triggered. Keep the API key out of source code and do not commit `.env`.

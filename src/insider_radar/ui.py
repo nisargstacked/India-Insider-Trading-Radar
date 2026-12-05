@@ -4,8 +4,10 @@ from urllib.parse import urlparse
 
 import streamlit as st
 
+from insider_radar.config import settings
 from insider_radar.db import SessionLocal
 from insider_radar.services.baselines import get_activity_baselines, score_alert
+from insider_radar.services.dalalos import sync_insider_trades
 from insider_radar.services.context import (
     get_context_for_alert,
     get_market_performance,
@@ -76,8 +78,8 @@ def _show_import_results(results):
 def _show_import_page():
     st.subheader("Import disclosures and context")
     st.caption(
-        "Manual imports only. The original CSV is archived, and every stored row "
-        "keeps its source filename and row number."
+        "CSV imports stay local, and the DalalOS sync is a user-triggered REST request. "
+        "Every stored disclosure keeps its source file and row provenance."
     )
 
     if EXISTING_DATA.exists():
@@ -110,6 +112,27 @@ def _show_import_page():
                 results.append({"filename": upload.name, "status": "error", "message": str(exc)})
         _show_import_results(results)
         st.cache_data.clear()
+
+    st.markdown("#### Sync BSE disclosures from DalalOS")
+    st.caption("Fetches a recent BSE insider-trade window through DalalOS REST. NSE-only listings are not covered by this source.")
+    days = st.selectbox("Trade-date window", (7, 14, 30, 90, 365), index=1, format_func=lambda value: "Past {} days".format(value))
+    if not settings.dalalos_api_key:
+        st.info("Set DALALOS_API_KEY in your ignored local .env file. Restart the app to load it.")
+    if st.button("Fetch latest BSE disclosures", disabled=not bool(settings.dalalos_api_key)):
+        try:
+            result = sync_insider_trades(days=days)
+            if result["status"] == "already imported":
+                st.info("This exact DalalOS response was already imported.")
+            else:
+                st.success("DalalOS {} to {} · {} rows, {} new, {} duplicates, {} invalid.".format(
+                    result["from_date"], result["to_date"], result["rows"], result["added"],
+                    result["duplicates"], result["invalid"],
+                ))
+                if result.get("coverage_note"):
+                    st.caption(result["coverage_note"])
+                st.cache_data.clear()
+        except ValueError as exc:
+            st.error(str(exc))
 
     st.markdown("#### Import company event context")
     st.caption("Optional, manually curated context. CSV columns: exchange, company_code, event_date (YYYY-MM-DD), event_type, summary, and optional source_url. Codes must already exist in imported disclosures.")
