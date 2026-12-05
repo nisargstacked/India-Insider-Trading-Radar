@@ -115,6 +115,7 @@ button:disabled { opacity: .48; cursor: not-allowed !important; }
 .local-orbit { position: absolute; width: 28px; height: 28px; border-radius: 50%; background: radial-gradient(circle at 30% 25%, #fff, var(--cyan) 27%, var(--blue) 66%, #31315f); box-shadow: 0 0 35px rgba(93,229,210,.4); top: 10%; right: 7%; animation: core-float 5s ease-in-out infinite; }
 .local-copy { max-width: 460px; position: relative; z-index: 1; }
 .local-copy .button-primary { margin-top: 24px; }
+.local-copy .public-preview-note { padding-left: 12px; border-left: 2px solid var(--cyan); color: #c4c9d8; font-size: 12px; }
 .button-dark { background: var(--cyan); }
 .landing-footer { min-height: 92px; display: flex; align-items: center; justify-content: space-between; gap: 20px; padding: 20px clamp(24px, 7.2vw, 112px); position: relative; z-index: 1; color: #737b98; font-size: 10px; }
 .footer-date { font: 9px ui-monospace, monospace; letter-spacing: .13em; }

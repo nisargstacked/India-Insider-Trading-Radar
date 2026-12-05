@@ -1,23 +1,17 @@
-import { useEffect, useState } from 'react'
+import { useEffect } from 'react'
 import { ArrowDown, ArrowRight, ArrowUpRight, FileSearch2, Radar, Sparkles } from 'lucide-react'
 import { motion, useReducedMotion } from 'motion/react'
 import Lenis from 'lenis'
-import { api } from '../lib/api'
 import type { Overview } from '../lib/types'
 
-export default function LandingPage({ onOpen }: { onOpen: () => void }) {
+export default function LandingPage({ onOpen, overview, publicPreview = false }: { onOpen: () => void; overview?: Overview | null; publicPreview?: boolean }) {
   const reduce = useReducedMotion()
-  const [overview, setOverview] = useState<Overview | null>(null)
 
   useEffect(() => {
     if (reduce) return
     const lenis = new Lenis({ autoRaf: true, anchors: true, lerp: 0.085 })
     return () => lenis.destroy()
   }, [reduce])
-
-  useEffect(() => {
-    api.overview().then(setOverview).catch(() => setOverview(null))
-  }, [])
 
   const appear = reduce ? {} : { initial: { opacity: 0, y: 28 }, whileInView: { opacity: 1, y: 0 }, viewport: { once: true, amount: 0.2 }, transition: { duration: 0.75, ease: [0.22, 1, 0.36, 1] as const } }
 
@@ -33,7 +27,9 @@ export default function LandingPage({ onOpen }: { onOpen: () => void }) {
           <a href="#method">How it works</a>
           <a href="#local">Local by design</a>
         </nav>
-        <button className="nav-cta" onClick={onOpen}>Open radar <ArrowUpRight size={15} /></button>
+        {publicPreview
+          ? <a className="nav-cta" href="#local">Run locally <ArrowUpRight size={15} /></a>
+          : <button className="nav-cta" onClick={onOpen}>Open radar <ArrowUpRight size={15} /></button>}
       </header>
 
       <section className="hero" id="top">
@@ -49,12 +45,16 @@ export default function LandingPage({ onOpen }: { onOpen: () => void }) {
             transition={{ delay: 0.16, duration: 0.7 }}
           >Review disclosed trades through transparent cluster rules, company context, and source evidence.</motion.p>
           <motion.div className="hero-actions" initial={reduce ? false : { opacity: 0 }} animate={{ opacity: 1 }} transition={{ delay: 0.35 }}>
-            <button className="button-primary" onClick={onOpen}>Open the radar <ArrowRight size={17} /></button>
+            {publicPreview
+              ? <a className="button-primary" href="#local">About the local dashboard <ArrowRight size={17} /></a>
+              : <button className="button-primary" onClick={onOpen}>Open the radar <ArrowRight size={17} /></button>}
             <a className="button-quiet" href="#method">See how it works <ArrowDown size={15} /></a>
           </motion.div>
           <div className="hero-data-line">
             <span className="live-dot" />
-            {overview
+            {publicPreview
+              ? <span>Public landing page · your database is not connected</span>
+              : overview
               ? <span>{overview.stats.records.toLocaleString()} disclosures in your local database</span>
               : <span>Local NSE and BSE disclosure research</span>}
           </div>
@@ -118,7 +118,9 @@ export default function LandingPage({ onOpen }: { onOpen: () => void }) {
           <span className="section-index">02 / YOUR WORKSPACE</span>
           <h2>Your data stays<br />on your computer.</h2>
           <p>India Insider Radar runs locally. Imports are stored in your project database; the app does not send your records to a hosted dashboard.</p>
-          <button className="button-primary button-dark" onClick={onOpen}>Explore your data <ArrowRight size={17} /></button>
+          {publicPreview
+            ? <p className="public-preview-note">The full dashboard, imports, and disclosure data stay in the local app on your computer.</p>
+            : <button className="button-primary button-dark" onClick={onOpen}>Explore your data <ArrowRight size={17} /></button>}
         </motion.div>
       </section>
 
