@@ -1,0 +1,15 @@
+import { useState } from 'react'
+import { AnimatePresence, motion } from 'motion/react'
+import LandingPage from './pages/LandingPage'
+import Dashboard from './pages/Dashboard'
+
+export default function App() {
+  const [screen, setScreen] = useState<'landing' | 'dashboard'>('landing')
+  return (
+    <AnimatePresence mode="wait">
+      {screen === 'landing'
+        ? <motion.div key="landing" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0, y: -18 }} transition={{ duration: 0.32 }}><LandingPage onOpen={() => setScreen('dashboard')} /></motion.div>
+        : <motion.div key="dashboard" initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} transition={{ duration: 0.34 }}><Dashboard onHome={() => setScreen('landing')} /></motion.div>}
+    </AnimatePresence>
+  )
+}

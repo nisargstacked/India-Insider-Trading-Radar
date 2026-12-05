@@ -11,6 +11,22 @@ alembic upgrade head
 PYTHONPATH=src streamlit run src/insider_radar/ui.py
 ```
 
+### React interface
+
+The local React dashboard uses the same SQLite database through a small local API. Install the project dependencies above, then in two terminals run:
+
+```sh
+PYTHONPATH=src .venv/bin/python -m uvicorn insider_radar.api:app --host 127.0.0.1 --port 8000
+```
+
+```sh
+cd frontend
+npm install
+npm run dev
+```
+
+Open `http://127.0.0.1:5173`. To run the built interface from the local API instead, run `npm run build` in `frontend`, then start Uvicorn; the API serves `frontend/dist` on `http://127.0.0.1:8000`.
+
 The app uses `data/insider_radar_v2.sqlite3`, separate from the original prototype database. Raw disclosure imports are archived under `data/raw/`.
 
 ## What the app does

@@ -5,3 +5,6 @@ __pycache__/
 data/
 datasetnsebse/
 .env
+
+frontend/node_modules/
+frontend/dist/

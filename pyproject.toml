@@ -9,9 +9,11 @@ description = "Explainable analysis of public NSE and BSE insider disclosures"
 requires-python = ">=3.9"
 dependencies = [
   "alembic>=1.13,<2",
+  "fastapi>=0.115,<1",
   "python-dotenv>=1.0,<2",
   "sqlalchemy>=2.0,<3",
   "streamlit>=1.50,<2",
+  "uvicorn>=0.32,<1",
 ]
 
 [project.optional-dependencies]
