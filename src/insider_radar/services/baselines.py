@@ -6,6 +6,7 @@ from sqlalchemy import func, select
 
 from insider_radar.db import SessionLocal
 from insider_radar.models import Disclosure
+from insider_radar.services.revisions import get_superseded_hashes, without_revised
 
 
 def get_activity_baselines(
@@ -40,6 +41,7 @@ def get_activity_baselines(
                 Disclosure.mode_key,
                 Disclosure.quantity,
                 Disclosure.source,
+                Disclosure.record_hash,
             )
             .where(
                 Disclosure.company_key.in_(keys),
@@ -53,11 +55,15 @@ def get_activity_baselines(
             )
             .order_by(Disclosure.source, Disclosure.trade_date)
         ).all()
+        superseded = get_superseded_hashes(session, keys)
     finally:
         session.close()
 
     grouped = defaultdict(lambda: {"BSE": [], "NSE": []})
-    for company_key, person_key, trade_date, side, mode_key, quantity, source in rows:
+    for company_key, person_key, trade_date, side, mode_key, quantity, source, record_hash in rows:
+        if record_hash in superseded:
+            continue
+        person_key = without_revised(person_key)
         if (side == "buy" and mode_key != "market purchase") or (
             side == "sell" and mode_key != "market sale"
         ):

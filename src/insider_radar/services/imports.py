@@ -12,6 +12,7 @@ from insider_radar.db import SessionLocal
 from insider_radar.importers.bse_csv import parse_row as parse_bse_row
 from insider_radar.importers.common import open_csv
 from insider_radar.importers.nse_csv import parse_row as parse_nse_row
+from insider_radar.importers.nse_xbrl import read_filing
 from insider_radar.models import Disclosure, DisclosureOccurrence, ImportRun
 from insider_radar.services.company_identity import (
     refresh_company_match_candidates,
@@ -36,7 +37,10 @@ def import_csv(
     raw_dir: Path = RAW_DIR,
 ) -> Dict[str, object]:
     file_hash = hashlib.sha256(content).hexdigest()
-    source, reader = open_csv(content)
+    if content.removeprefix(b"\xef\xbb\xbf").lstrip().startswith(b"<"):
+        source, reader, first_row = "NSE", read_filing(filename, content), 1
+    else:
+        (source, reader), first_row = open_csv(content), 2
     parser = PARSERS[source]
     imported_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
     total = added = duplicates = incomplete = missing_mode = 0
@@ -74,7 +78,7 @@ def import_csv(
 
             batch = []
             identity_cache = {}
-            for source_row, raw_row in enumerate(reader, start=2):
+            for source_row, raw_row in enumerate(reader, start=first_row):
                 total += 1
                 record = parser(raw_row)
                 identity_token = (source, record["source_code"] or "", record["company_key"] if not record["source_code"] else "")

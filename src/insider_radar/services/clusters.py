@@ -8,6 +8,7 @@ from sqlalchemy import func, select
 
 from insider_radar.db import SessionLocal
 from insider_radar.models import ClusterSnapshot, Disclosure, DisclosureOccurrence, ImportRun
+from insider_radar.services.revisions import get_superseded_hashes, without_revised
 
 
 def _event(disclosure: Disclosure, filename: str) -> Dict[str, object]:
@@ -22,7 +23,7 @@ def _event(disclosure: Disclosure, filename: str) -> Dict[str, object]:
         "company_name": disclosure.company_name,
         "source": disclosure.source,
         "source_code": disclosure.source_code,
-        "person_key": disclosure.person_key or "",
+        "person_key": without_revised(disclosure.person_key),
         "person_name": disclosure.person_name,
         "category": disclosure.category,
         "side": disclosure.side,
@@ -92,11 +93,14 @@ def get_latest_clusters(
         rows = session.execute(
             query
         ).all()
+        superseded = get_superseded_hashes(session, {disclosure.company_key for disclosure, _ in rows})
         eligible_rows = [
             (disclosure, filename)
             for disclosure, filename in rows
-            if (disclosure.side == "buy" and disclosure.mode_key == "market purchase")
-            or (disclosure.side == "sell" and disclosure.mode_key == "market sale")
+            if disclosure.record_hash not in superseded and (
+                (disclosure.side == "buy" and disclosure.mode_key == "market purchase")
+                or (disclosure.side == "sell" and disclosure.mode_key == "market sale")
+            )
         ]
         record_hashes = [disclosure.record_hash for disclosure, _ in eligible_rows]
         occurrences_by_record = defaultdict(list)
@@ -176,7 +180,7 @@ def get_latest_clusters(
             for item in evidence:
                 person = item["person_key"]
                 participant = participants.setdefault(person, {
-                    "name": item["person_name"],
+                    "name": without_revised(item["person_name"]),
                     "category": item["category"],
                     "net_shares": positive_people[person],
                     "buy_shares": 0,

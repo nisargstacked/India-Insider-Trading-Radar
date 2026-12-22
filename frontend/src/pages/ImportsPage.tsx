@@ -3,23 +3,31 @@ import { ArrowDownToLine, CheckCircle2, CloudDownload, FileUp, RefreshCw, Shield
 import { api } from '../lib/api'
 
 function FileCard({ title, detail, accept, endpoint, onImported }: { title: string; detail: string; accept: string; endpoint: string; onImported: () => void }) {
-  const [file, setFile] = useState<File | null>(null)
+  const [files, setFiles] = useState<File[]>([])
   const [busy, setBusy] = useState(false)
   const [message, setMessage] = useState('')
   const [error, setError] = useState('')
   async function upload() {
-    if (!file) return
     setBusy(true); setMessage(''); setError('')
-    try {
-      const result = await api.upload(endpoint, file)
-      setMessage(`${String(result.added ?? 0)} added · ${String(result.duplicates ?? 0)} duplicates · ${String(result.invalid ?? 0)} invalid`)
+    const totals = { added: 0, duplicates: 0, invalid: 0 }
+    const failures: string[] = []
+    for (const file of files) {
+      try {
+        const result = await api.upload(endpoint, file)
+        totals.added += Number(result.added ?? 0); totals.duplicates += Number(result.duplicates ?? 0); totals.invalid += Number(result.invalid ?? 0)
+      } catch (reason) { failures.push(`${file.name}: ${(reason as Error).message}`) }
+    }
+    if (failures.length < files.length) {
+      setMessage(`${totals.added} added · ${totals.duplicates} duplicates · ${totals.invalid} invalid`)
       onImported()
-    } catch (reason) { setError((reason as Error).message) } finally { setBusy(false) }
+    }
+    if (failures.length) setError(failures.length > 3 ? `${failures.slice(0, 3).join(' ')} …and ${failures.length - 3} more failed.` : failures.join(' '))
+    setBusy(false)
   }
   return <article className="import-card">
     <div className="import-card-icon"><FileUp size={19} /></div><div className="import-card-copy"><strong>{title}</strong><p>{detail}</p></div>
-    <label className="file-pick"><input type="file" accept={accept} onChange={(event) => { setFile(event.target.files?.[0] || null); setMessage(''); setError('') }} /><span>{file ? file.name : 'Choose CSV'}</span><ArrowDownToLine size={14} /></label>
-    <button className="button-small" disabled={!file || busy} onClick={() => void upload()}>{busy ? 'Importing…' : 'Import file'}</button>
+    <label className="file-pick"><input type="file" multiple accept={accept} onChange={(event) => { setFiles(Array.from(event.target.files ?? [])); setMessage(''); setError('') }} /><span>{files.length > 1 ? `${files.length} files` : files[0]?.name ?? 'Choose files'}</span><ArrowDownToLine size={14} /></label>
+    <button className="button-small" disabled={!files.length || busy} onClick={() => void upload()}>{busy ? 'Importing…' : files.length > 1 ? 'Import files' : 'Import file'}</button>
     {message && <span className="import-success"><CheckCircle2 size={14} /> {message}</span>}{error && <span className="inline-error">{error}</span>}
   </article>
 }
@@ -60,8 +68,8 @@ export default function ImportsPage({ revision, onImported }: { revision: number
       <div className="sync-side-note"><strong>Coverage note</strong><p>DalalOS returns up to one year per request. If its response is truncated, the app will refuse partial import.</p><span>REST plan and quota limits may apply.</span></div>
     </section>
 
-    <section><div className="subsection-heading"><div><p className="page-eyebrow">FILE IMPORTS</p><h2>Upload a CSV</h2></div><span>Nothing leaves your computer.</span></div><div className="import-grid">
-      <FileCard title="NSE / BSE disclosures" detail="Exchange disclosure export. The app identifies the format from its headers." accept=".csv,text/csv" endpoint="/import/disclosures" onImported={onImported} />
+    <section><div className="subsection-heading"><div><p className="page-eyebrow">FILE IMPORTS</p><h2>Upload files</h2></div><span>Nothing leaves your computer.</span></div><div className="import-grid">
+      <FileCard title="NSE / BSE disclosures" detail="Exchange CSV exports, or NSE XBRL (.xml) filings. Select several at once." accept=".csv,text/csv,.xml,text/xml" endpoint="/import/disclosures" onImported={onImported} />
       <FileCard title="Company events" detail="Columns: exchange, company_code, event_date, event_type, summary; source_url optional." accept=".csv,text/csv" endpoint="/import/context" onImported={onImported} />
       <FileCard title="Daily market prices" detail="Columns: exchange, company_code, trade_date, close; nifty50_close optional." accept=".csv,text/csv" endpoint="/import/prices" onImported={onImported} />
     </div></section>
